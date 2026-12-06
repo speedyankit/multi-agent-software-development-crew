@@ -20,8 +20,12 @@ EDIT_SCHEMA = {
         **LOCAL_REPORT_SCHEMA["properties"],
         "edits": {"type": "array", "items": {
             "type": "object",
-            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
-            "required": ["path", "content"],
+            "properties": {
+                "path": {"type": "string"},
+                "match": {"type": ["string", "null"]},
+                "content": {"type": "string"},
+            },
+            "required": ["path", "match", "content"],
             "additionalProperties": False,
         }},
     },
@@ -102,6 +106,11 @@ def request_report(url, model, prompt, schema, timeout):
         raise CrewError(f"The local model server returned HTTP {error.code}.") from error
     except (URLError, TimeoutError) as error:
         detail = error.reason if isinstance(error, URLError) else error
+        if isinstance(detail, TimeoutError):
+            raise CrewError(
+                f"The local model did not finish within {timeout} seconds. "
+                "Try a smaller task or increase --timeout."
+            ) from error
         raise CrewError(f"Could not reach the local model server: {detail}") from error
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise CrewError("The local model returned an invalid report.") from error
@@ -122,6 +131,17 @@ def validated_edits(repo, edits, qa):
             raise CrewError("The local model returned a duplicate or invalid file edit.")
         if path.exists() and not path.is_file():
             raise CrewError("The local model attempted to replace a directory.")
+        match = edit.get("match")
+        if match is not None:
+            if not isinstance(match, str) or not match or not path.is_file():
+                raise CrewError("A targeted edit needs an existing file and nonempty match.")
+            if path.stat().st_size > MAX_FILE:
+                raise CrewError("The targeted file is too large for the local model.")
+            original = path.read_text(encoding="utf-8")
+            start = original.find(match)
+            if start < 0 or original.find(match, start + 1) >= 0:
+                raise CrewError("A targeted edit must match exactly once in the file.")
+            content = original.replace(match, content, 1)
         pending[path] = content
     if any(parent in pending for path in pending for parent in path.parents):
         raise CrewError("The local model used the same path for a file and a directory.")
@@ -132,17 +152,19 @@ def run_local_role(url, model, role, repo, task, reports, timeout):
     edit = role.name in {"Developer", "QA"}
     instructions = {
         "Planner": (
-            "Write a short implementation plan with acceptance criteria and test cases. "
-            "Report pass if the work is feasible."
+            "Write a short plan in imperative form. Identify the intended change and tests. "
+            "Report pass if the work is feasible. Do not claim the work is already complete."
         ),
         "Developer": (
-            "Implement the task. Return complete contents for each changed or new text file "
-            "in edits, as a list of path and content objects. Include requested tests and docs. "
-            "Keep the implementation small and compatible with the existing files."
+            "Implement the task. Return edits as objects with path, match, and content. "
+            "For a small change to an existing file, set match to one unique snippet present "
+            "in the file and content to its replacement. For a new file or a full rewrite, "
+            "set match to null and content to the complete file. Keep changes small."
         ),
         "QA": (
             "Inspect the implementation and tests. Return edits only for missing or incomplete "
-            "test files, with the full contents. If tests already cover the task, return an empty "
+            "test files. Set match to null and include the full file in content. "
+            "If tests already cover the task, return an empty "
             "edits array. A separate verifier will execute the tests. Report pass if the "
             "test coverage is ready to run. Never claim to have executed a command."
         ),

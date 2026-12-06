@@ -60,7 +60,7 @@ python3 dashboard.py --repo ../your-project --provider local --model local-coder
   --verify "python3 -m unittest discover -v"
 ```
 
-The local provider uses structured text edits on small repositories. It reads up to 18,000 characters of project files and can create or replace up to 12 text files per stage. It gives the model file contents and reports. The verifier executes the configured command separately. See the [expense tracker walkthrough](docs/expense-tracker.md) for a live example with independent acceptance checks.
+The local provider uses structured text edits on small repositories. It reads up to 18,000 characters of project files and can edit up to 12 text files per stage. It supports targeted replacements that match exactly once as well as complete files. The verifier executes the configured command separately. See the [expense tracker walkthrough](docs/expense-tracker.md) for a live example with independent acceptance checks.
 
 ## Design and verification
 
@@ -68,7 +68,8 @@ The local provider uses structured text edits on small repositories. It reads up
 | --- | --- | --- |
 | Planner | Read-only | Implementation plan and acceptance criteria |
 | Developer | Workspace write | Code changes and implementation notes |
-| QA | Workspace write | Test commands, outcomes, and coverage gaps |
+| QA | Workspace write | Test coverage, test edits, and any checks the agent ran |
+| Verifier (live dashboard) | Runs in the isolated worktree | Exit code and output from the operator’s verification command |
 | Reviewer | Read-only | Findings and readiness for human review |
 
 Both entry points use the same sequential pipeline. Each live session receives the task and earlier reports. A failure, blocked stage, or runtime error stops execution. The dashboard accepts one run at a time and displays the most recent 50 runs. Its default database is `.crew/runs.sqlite3`, and it saves live worktrees under `.crew/worktrees/`. Use separate `--data` paths for separate dashboard instances. Live mode binds to localhost.

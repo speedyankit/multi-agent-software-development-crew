@@ -1,0 +1,1 @@
+Fix one bug in expenses.py. Zero is incorrectly accepted. Make a targeted edit by matching the exact snippet "amount < 0" and replacing it with "amount <= 0". Only change that comparison. Existing tests should remain unchanged.

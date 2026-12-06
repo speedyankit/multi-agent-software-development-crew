@@ -1,0 +1,1 @@
+Build only expenses.py to satisfy test_expenses.py. Create a compact standard-library Python CLI, aiming for 50 lines. Implement add, list, and total using expenses.json in the working directory. Use Decimal, format two decimal places, and reject non-finite, zero, negative and invalid amounts before writing. Leave tests unchanged. The separate verifier will run them.

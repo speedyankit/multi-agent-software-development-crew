@@ -1,19 +1,24 @@
 # Build a student expense tracker
 
-This walkthrough uses a blank Git project and the independent acceptance checks in `examples/verify_expenses.py`. The checks test record persistence, the total, and rejection of invalid amounts.
+This walkthrough gives the crew a Git project with a starter app and a test contract. The starter accepts zero amounts. The crew fixes that bug and the verifier checks rejection of invalid amounts, record persistence, and the total.
 
 From the crew repository, create the target project and record an initial commit. Git needs a configured name and email to create the commit.
 
 ```sh
 git init ../student-expense-tracker
-git -C ../student-expense-tracker commit --allow-empty -m "Start expense tracker"
+cp examples/expense-starter.py ../student-expense-tracker/expenses.py
+cp examples/verify_expenses.py ../student-expense-tracker/test_expenses.py
+git -C ../student-expense-tracker add expenses.py test_expenses.py
+git -C ../student-expense-tracker commit -m "Add the starter tracker and acceptance tests"
 python3 dashboard.py --repo ../student-expense-tracker \
   --verify "python3 \"$(pwd)/examples/verify_expenses.py\""
 ```
 
 For a local model, start the server described in the [README](../README.md) and append `--provider local --model local-coder --timeout 600` to the dashboard command. [Qwen2.5-Coder-3B-Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF) is one option. The Q4_K_M file is approximately 2 GB, and a CPU run may take several minutes.
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000), choose **Live agents**, and paste the contents of [expense-task.txt](../examples/expense-task.txt). Wait for the Verifier and Reviewer reports. Open **Download patch** to keep the changes.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000), choose **Live agents**, and paste the contents of [expense-repair-task.txt](../examples/expense-repair-task.txt). Wait for the Verifier and Reviewer reports. Open **Download patch** to keep the changes.
+
+To ask the crew to write the application from the start, commit only the test file and use [expense-implementation-task.txt](../examples/expense-implementation-task.txt). To ask for the app, tests, and README together, start from an empty commit and use [expense-task.txt](../examples/expense-task.txt). Keep the verification command pointed at the acceptance script outside the target repository.
 
 To run the app, change into the **Saved worktree** shown below the run. If the stages passed, try these commands.
 

@@ -96,6 +96,26 @@ class LocalModelTests(unittest.TestCase):
             payload = json.loads(request.data)
             self.assertEqual(payload["response_format"]["json_schema"]["schema"], schema)
 
+    def test_targeted_edit_requires_one_exact_match(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            path = repo / "app.py"
+            path.write_text("if amount < 0:\n    reject()\n", encoding="utf-8")
+            edit = {"path": "app.py", "match": "amount < 0", "content": "amount <= 0"}
+            self.assertEqual(validated_edits(repo, [edit], qa=False),
+                             {path: "if amount <= 0:\n    reject()\n"})
+            self.assertIn("amount < 0", path.read_text(encoding="utf-8"))
+            for match in ("absent", "aa"):
+                path.write_text("aaa", encoding="utf-8")
+                with self.subTest(match=match), self.assertRaisesRegex(CrewError, "exactly once"):
+                    validated_edits(repo, [{**edit, "match": match}], qa=False)
+
+    def test_timeout_has_actionable_message(self):
+        with patch("local_model.build_opener") as builder:
+            builder.return_value.open.side_effect = TimeoutError("timed out")
+            with self.assertRaisesRegex(CrewError, "did not finish within 10 seconds"):
+                request_report("http://127.0.0.1:8800", "model", "task", {}, 10)
+
 
 if __name__ == "__main__":
     unittest.main()
