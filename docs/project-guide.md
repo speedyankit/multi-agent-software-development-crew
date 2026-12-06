@@ -23,18 +23,21 @@ flowchart LR
     Engine --> Plan[Planner]
     Plan --> Develop[Developer]
     Develop --> QA
-    QA --> Review[Reviewer]
+    QA --> Verify[Verifier in managed live runs]
+    Verify --> Review[Reviewer]
     Engine -->|Stage updates| Dashboard
     Engine --- Demo[Scripted fixture]
-    Engine --- Live[Codex CLI sessions]
+    Engine --- Live[Codex CLI or local model]
 ```
 
 - `crew.py` defines roles, report validation, stage deadlines, handoffs, and the terminal CLI.
 - `dashboard.py` serves the interface and JSON API, starts a single worker, and persists each stage transition.
+- `managed.py` creates a detached worktree, runs the independent verification command, and exports the diff as a patch.
+- `local_model.py` requests structured reports and text edits from a local coding model.
 - `demo.py` exercises the pipeline using testable, deterministic changes to an isolated fixture.
 - `web/` contains the browser UI. It polls the dashboard for progress and renders results as text.
 
-A run begins with four pending stages. The engine starts each stage and records its final status, summary, and duration. Only a passing result advances the pipeline. If the dashboard restarts during a run, it marks the unfinished run as interrupted. Existing reports remain available.
+A run begins with four pending agent stages. Managed live runs add an independent Verifier between QA and the Reviewer. The engine starts each stage and records its final status, summary, and duration. Only a passing result advances the pipeline. If the dashboard restarts during a run, it marks the unfinished run as interrupted. Existing reports remain available.
 
 ### API
 
@@ -44,8 +47,9 @@ A run begins with four pending stages. The engine starts each stage and records 
 | POST | `/api/runs` | Accepted run ID or validation/conflict response |
 | GET | `/api/runs/{id}` | Run details and stage reports |
 | GET | `/api/runs/{id}/report` | Downloadable Markdown report |
+| GET | `/api/runs/{id}/patch` | Downloadable Git patch from a completed live run |
 
-The dashboard is a single-user local application. In live mode, the operator selects the Git worktree at startup. The web form only supplies the task. The run history contains task descriptions and model reports, so treat the SQLite file and exported reports as project data.
+The dashboard is a single-user local application. In live mode, the operator selects the base repository and the verification command at startup. The web form only supplies the task. Each task runs in a fresh worktree and the finished run records its base commit. The run history contains task descriptions and model reports, so treat the SQLite file and exported reports as project data.
 
 ## Presentation walkthrough
 

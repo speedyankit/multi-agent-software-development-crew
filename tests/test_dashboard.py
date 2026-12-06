@@ -66,7 +66,7 @@ class DashboardTests(unittest.TestCase):
 
         reopened = RunStore(self.path)
         self.assertEqual([run["id"] for run in reopened.history()], [failed_id, passed_id])
-        self.assertEqual(reopened.get(passed_id), passed)
+        self.assertEqual({**reopened.get(passed_id), "has_patch": False}, passed)
         with urlopen(f"{self.base}/api/runs/{failed_id}/report", timeout=2) as response:
             self.assertIn("attachment", response.headers["Content-Disposition"])
             self.assertIn("Outcome: fail", response.read().decode())
@@ -115,9 +115,10 @@ class DashboardTests(unittest.TestCase):
     def test_live_mode_routes_tasks_to_the_configured_runner(self):
         received = []
 
-        def stub(task, on_stage):
+        def stub(task, on_stage, artifact, run_id):
             received.append(task)
             on_stage("Planner", "blocked", "A prerequisite is missing.", 1)
+            artifact(patch="diff --git a/task.py b/task.py\n")
             return "blocked"
 
         self.dashboard.live_runner = stub
@@ -132,6 +133,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(received, ["Add a flag"])
         self.assertEqual(run["status"], "blocked")
         self.assertEqual(run["stages"][0]["summary"], "A prerequisite is missing.")
+        self.assertTrue(run["has_patch"])
+        self.assertNotIn("patch", run)
+        with urlopen(f"{self.base}/api/runs/{run_id}/patch", timeout=2) as response:
+            self.assertIn(".patch", response.headers["Content-Disposition"])
+            self.assertIn("diff --git", response.read().decode())
 
 
 if __name__ == "__main__":

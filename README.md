@@ -23,25 +23,44 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Choose one of the two scena
 
 Select any stage to inspect its report. Open a previous run from **Run history**, or select **Download report** after the run ends. Both scenarios use scripted roles and real tests on a temporary Python project. They require no Codex account and do not modify your repositories.
 
-## Live agents
+## Build a project with live agents
 
-Install and sign in to a recent [Codex CLI](https://developers.openai.com/codex/cli). Use a Git worktree intended for the experiment.
+The dashboard accepts a Git project with at least one commit and a verification command you choose. Each run starts from the project's current commit in its own detached worktree. After QA, the Verifier executes your command and records the exit code and output. The Reviewer receives this evidence only if the command passes. Download the patch from the dashboard to inspect or apply the proposed changes.
+
+For the Codex provider, install and sign in to a recent [Codex CLI](https://developers.openai.com/codex/cli).
 
 ```sh
 codex login status
-python3 dashboard.py --repo ../your-project
+python3 dashboard.py --repo ../your-project --verify "python3 -m unittest discover -v"
 ```
 
-Open the dashboard and select **Live Codex agents**. The Developer and QA write changes directly to the configured working tree. Inspect `git status --short` and `git diff` before committing.
+Open the dashboard, select **Live agents**, enter your task, and start the run. The live runner uses committed files from the selected project's `HEAD`. The original branch and uncommitted files remain untouched. Use the path shown under the completed run to try the generated code. Run verification in a trusted local environment because the configured command can execute generated project code.
 
-The CLI also works independently of the dashboard.
+The standalone CLI can still run directly against a working tree. It uses the four Codex reports.
 
 ```sh
 python3 crew.py --repo ../your-project \
   "Add a --version flag that prints the package version and exits successfully. Add a regression test."
 ```
 
-Each stage has a default limit of 300 seconds. Use `--model` on either entry point to select a Codex model, and `--timeout` on the CLI to change the stage limit. The CLI exits with `0` on success, `1` after a failed or blocked stage, `2` on a runner error or invalid input, and `130` when interrupted.
+Each stage has a default limit of 300 seconds. Use `--model` to select the model and `--timeout` to change the stage limit. The CLI exits with `0` on success, `1` after a failed or blocked stage, `2` on a runner error or invalid input, and `130` when interrupted.
+
+### Run live agents with a local model
+
+Start an OpenAI-compatible chat-completions server on localhost that supports JSON Schema response formatting. For example, install [llama.cpp](https://github.com/ggml-org/llama.cpp) and run it with a coding model in GGUF format.
+
+```sh
+llama-server -m /path/to/coding-model.gguf --alias local-coder --host 127.0.0.1 --port 8800 -c 8192
+```
+
+In a second terminal, start the dashboard against the same worktree and verification command.
+
+```sh
+python3 dashboard.py --repo ../your-project --provider local --model local-coder \
+  --verify "python3 -m unittest discover -v"
+```
+
+The local provider uses structured text edits on small repositories. It reads up to 18,000 characters of project files and can create or replace up to 12 text files per stage. It gives the model file contents and reports. The verifier executes the configured command separately. See the [expense tracker walkthrough](docs/expense-tracker.md) for a live example with independent acceptance checks.
 
 ## Design and verification
 
@@ -52,10 +71,10 @@ Each stage has a default limit of 300 seconds. Use `--model` on either entry poi
 | QA | Workspace write | Test commands, outcomes, and coverage gaps |
 | Reviewer | Read-only | Findings and readiness for human review |
 
-Both entry points use the same sequential pipeline. Each live session receives the task and earlier reports. A failure, blocked stage, or runtime error stops execution. The dashboard accepts one run at a time and displays the most recent 50 runs. Its default database is `.crew/runs.sqlite3`. Use a separate `--data` file for each running dashboard instance. Live mode binds to localhost.
+Both entry points use the same sequential pipeline. Each live session receives the task and earlier reports. A failure, blocked stage, or runtime error stops execution. The dashboard accepts one run at a time and displays the most recent 50 runs. Its default database is `.crew/runs.sqlite3`, and it saves live worktrees under `.crew/worktrees/`. Use separate `--data` paths for separate dashboard instances. Live mode binds to localhost.
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
 
-The suite exercises the demo checks, API, persistent history, failure handling, and live runner command construction using a simulated Codex process. For architecture, a presentation walkthrough, and an evaluation protocol, see the [project guide](docs/project-guide.md).
+The suite exercises both demos, API validation, persistent history, model report parsing, safe edit paths, isolated Git worktrees, patch export, and real verifier commands. For architecture, a presentation walkthrough, and an evaluation protocol, see the [project guide](docs/project-guide.md).

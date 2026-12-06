@@ -74,6 +74,7 @@ textarea { resize: vertical; }
 .run-heading, .report-heading, .run-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .run-heading { margin-bottom: 17px; }
 .stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.stages.has-verifier { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .stage {
   min-width: 0;
   border: 1px solid var(--line);
@@ -105,6 +106,8 @@ textarea { resize: vertical; }
 pre { color: #434962; font: .83rem/1.62 ui-monospace, "SFMono-Regular", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; max-height: 330px; overflow-y: auto; }
 .run-footer { margin-top: 14px; }
 .run-footer .help { margin-top: 0; }
+.downloads { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.worktree { white-space: pre-line; overflow-wrap: anywhere; }
 .history ul { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 7px; max-height: 580px; overflow-y: auto; }
 .history ul:empty { margin: 0; }
 .history-item { border: 1px solid var(--line); border-radius: 9px; width: 100%; background: #fff; padding: 10px; text-align: left; color: inherit; }
@@ -124,6 +127,6 @@ pre { color: #434962; font: .83rem/1.62 ui-monospace, "SFMono-Regular", Consolas
   .card { padding: 15px; }
   #run-form { grid-template-columns: 1fr; }
   .primary-button { margin-top: 13px; justify-self: start; }
-  .stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stages, .stages.has-verifier { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stage-duty { min-height: 0; }
 }

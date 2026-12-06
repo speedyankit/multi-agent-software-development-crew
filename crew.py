@@ -124,9 +124,9 @@ Provide your stage status and a substantive summary using the output schema.
     return {"role": role.name, **report}
 
 
-def run_pipeline(task, execute, on_stage):
+def run_pipeline(task, execute, on_stage, roles=ROLES):
     reports = []
-    for role in ROLES:
+    for role in roles:
         started = perf_counter()
         on_stage(role.name, "running", "", 0)
         try:

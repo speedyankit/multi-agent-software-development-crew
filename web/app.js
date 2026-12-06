@@ -93,8 +93,12 @@ function renderRun() {
   const state = element("run-state");
   state.hidden = false;
   setBadge(state, activeRun.status);
-  for (const [index, button] of stages.entries()) {
-    const stage = activeRun.stages[index];
+  const hasVerifier = activeRun.stages.some(stage => stage.role === "Verifier");
+  element("stages").classList.toggle("has-verifier", hasVerifier);
+  for (const button of stages) {
+    const stage = activeRun.stages.find(stage => stage.role === button.dataset.role);
+    button.hidden = !stage;
+    if (!stage) continue;
     button.setAttribute("aria-pressed", String(stage.role === selectedRole));
     setBadge(button.querySelector(".badge"), stage.status);
   }
@@ -105,6 +109,14 @@ function renderRun() {
     current.status === "running" ? "This stage is running." : "This stage has no report yet."
   );
   const finished = activeRun.finished_at;
+  element("run-error").textContent = activeRun.error || "";
+  element("run-error").hidden = !activeRun.error;
+  const saved = [activeRun.worktree ? `Saved worktree · ${activeRun.worktree}` : "", activeRun.patch_note]
+    .filter(Boolean).join("\n");
+  element("worktree").textContent = saved;
+  element("worktree").hidden = !saved;
+  element("patch").hidden = !activeRun.has_patch;
+  if (activeRun.has_patch) element("patch").href = `/api/runs/${activeRun.id}/patch`;
   element("run-footer").hidden = !finished;
   if (finished) {
     const seconds = (new Date(finished) - new Date(activeRun.started_at)) / 1000;
@@ -147,6 +159,7 @@ async function selectRun(id) {
 async function refresh() {
   const {runs, live_enabled} = await request("/api/runs");
   latestRuns = runs;
+  if (live_enabled && element("mode-label").hidden) element("mode").value = "live";
   element("mode-label").hidden = !live_enabled;
   if (!selectedId && runs.length) activateRun(runs[0].id);
   renderHistory();

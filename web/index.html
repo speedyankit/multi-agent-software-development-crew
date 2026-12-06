@@ -31,7 +31,7 @@
             <label id="mode-label" hidden>Execution mode
               <select id="mode">
                 <option value="demo">Demo</option>
-                <option value="live">Live Codex agents</option>
+                <option value="live">Live agents</option>
               </select>
             </label>
             <div id="demo-fields">
@@ -45,7 +45,7 @@
             <div id="live-fields" hidden>
               <label for="task">Development task</label>
               <textarea id="task" maxlength="2000" rows="3" placeholder="Describe the change and how to verify it"></textarea>
-              <p class="help">Agents edit the Git worktree configured at server startup.</p>
+              <p class="help">Agents build against a separate Git worktree. The verifier runs the configured test command before review.</p>
             </div>
             <button id="start" class="button primary-button" type="submit">Run demo <span aria-hidden="true">→</span></button>
           </form>
@@ -79,6 +79,12 @@
               <span class="stage-duty">Verification</span>
               <span class="badge">Pending</span>
             </button>
+            <button class="stage" type="button" data-role="Verifier" aria-pressed="false" hidden>
+              <span class="stage-symbol qa" aria-hidden="true">&gt;_</span>
+              <strong>Verifier</strong>
+              <span class="stage-duty">Test command</span>
+              <span class="badge">Pending</span>
+            </button>
             <button class="stage" type="button" data-role="Reviewer" aria-pressed="false">
               <span class="stage-symbol reviewer" aria-hidden="true">◎</span>
               <strong>Reviewer</strong>
@@ -95,8 +101,13 @@
           </div>
           <div id="run-footer" class="run-footer" hidden>
             <span id="elapsed" class="help"></span>
-            <a id="download" class="button secondary-button" download>Download report <span aria-hidden="true">↓</span></a>
+            <div class="downloads">
+              <a id="patch" class="button secondary-button" download hidden>Download patch <span aria-hidden="true">↓</span></a>
+              <a id="download" class="button secondary-button" download>Download report <span aria-hidden="true">↓</span></a>
+            </div>
           </div>
+          <p id="worktree" class="help worktree" hidden></p>
+          <p id="run-error" class="feedback" hidden></p>
         </section>
       </div>
 

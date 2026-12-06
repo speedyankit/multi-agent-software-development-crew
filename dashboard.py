@@ -3,10 +3,12 @@
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -14,8 +16,9 @@ from threading import Lock, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from crew import ROLES, run_codex
+from crew import CrewError, ROLES
 from demo import SCENARIOS, TASK, run_demo
+from managed import LIVE_ROLES, git, run_managed
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {
@@ -23,7 +26,7 @@ ASSETS = {
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
 }
-RUN_ROUTE = re.compile(r"/api/runs/([0-9a-f]{32})(/report)?")
+RUN_ROUTE = re.compile(r"/api/runs/([0-9a-f]{32})(/report|/patch)?")
 
 
 def now():
@@ -67,7 +70,7 @@ class RunStore:
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute("SELECT data FROM runs ORDER BY rowid DESC LIMIT 50").fetchall()
         return [
-            {key: value for key, value in json.loads(row[0]).items() if key != "stages"}
+            {key: value for key, value in json.loads(row[0]).items() if key not in {"stages", "patch"}}
             for row in rows
         ]
 
@@ -94,7 +97,7 @@ class Dashboard:
                 "finished_at": None,
                 "stages": [
                     {"role": role.name, "status": "pending", "summary": "", "elapsed_ms": 0}
-                    for role in ROLES
+                    for role in (LIVE_ROLES if mode == "live" else ROLES)
                 ],
             }
             self.store.save(run)
@@ -109,13 +112,24 @@ class Dashboard:
             stages[role].update(status=status, summary=summary, elapsed_ms=elapsed)
             self.store.save(run)
 
+        def artifact(**fields):
+            run.update(fields)
+            self.store.save(run)
+
         try:
             if run["mode"] == "demo":
                 run["status"] = run_demo(run["scenario"], on_stage)
             else:
-                run["status"] = self.live_runner(run["task"], on_stage)
+                run["status"] = self.live_runner(run["task"], on_stage, artifact, run["id"])
+        except (CrewError, OSError, subprocess.SubprocessError) as error:
+            run["status"] = "error"
+            run["error"] = str(error)
+            for stage in stages.values():
+                if stage["status"] == "running":
+                    stage.update(status="error", summary=str(error))
         except Exception:
             run["status"] = "error"
+            run["error"] = "The dashboard could not complete this run."
             for stage in stages.values():
                 if stage["status"] == "running":
                     stage.update(status="error", summary="The dashboard could not finish this stage.")
@@ -138,6 +152,12 @@ def report_markdown(run):
     ]
     if run["mode"] == "demo":
         lines.extend(["This run used scripted roles and real fixture checks.", ""])
+    else:
+        if run.get("base"):
+            lines.extend([f"- Base commit: `{run['base']}`",
+                          f"- Saved worktree: `{run['worktree']}`", ""])
+        if run.get("error"):
+            lines.extend([run["error"], ""])
     for stage in run["stages"]:
         lines.extend([
             f"## {stage['role']}", "",
@@ -191,13 +211,24 @@ def make_handler(dashboard):
             run = dashboard.store.get(match[1]) if match else None
             if run is None:
                 self.send_json(404, {"error": "Run not found."})
-            elif match[2]:
+            elif match[2] == "/report":
                 self.send_data(
                     200, report_markdown(run).encode(), "text/markdown",
                     f"crew-run-{run['id'][:8]}.md",
                 )
+            elif match[2] == "/patch":
+                if not run.get("patch") or not run.get("finished_at"):
+                    self.send_json(404, {"error": "A downloadable patch is unavailable."})
+                    return
+                self.send_data(
+                    200, run["patch"].encode("utf-8", errors="surrogateescape"), "text/plain",
+                    f"crew-run-{run['id'][:8]}.patch",
+                )
             else:
-                self.send_json(200, run)
+                self.send_json(200, {
+                    **{key: value for key, value in run.items() if key != "patch"},
+                    "has_patch": bool(run.get("patch")),
+                })
 
         def do_POST(self):
             if not self.allowed_host():
@@ -249,27 +280,52 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="Listen address for demo mode")
     parser.add_argument("--data", type=Path, default=Path(".crew/runs.sqlite3"))
     parser.add_argument("--repo", type=Path, help="Enable live mode for this Git worktree")
-    parser.add_argument("--model", help="Override the Codex model in live mode")
+    parser.add_argument("--model", help="Select a Codex or local model")
+    parser.add_argument("--provider", choices=("codex", "local"), default="codex")
+    parser.add_argument("--local-url", default="http://127.0.0.1:8800")
+    parser.add_argument("--verify", help="Trusted command to run after QA, for example 'python3 -m unittest discover -v'")
+    parser.add_argument("--worktrees", type=Path, help="Directory for saved live worktrees")
+    parser.add_argument("--timeout", type=int, default=300, help="Seconds allowed per agent or verifier")
     args = parser.parse_args()
 
     live_runner = None
     if args.repo:
         if args.host != "127.0.0.1":
             parser.error("live mode requires the default localhost binding")
-        codex = shutil.which("codex")
-        repo = args.repo.resolve()
-        if not codex or not repo.is_dir():
-            parser.error("live mode requires Codex CLI and an existing target directory")
-        check = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, check=False,
+        try:
+            command = shlex.split(args.verify or "", posix=True)
+        except ValueError as error:
+            parser.error(f"invalid verification command: {error}")
+        if not command or args.timeout < 1:
+            parser.error("live mode requires --verify and a positive --timeout")
+        try:
+            repo = Path(git(args.repo.resolve(), "rev-parse", "--show-toplevel").decode().strip())
+            git(repo, "rev-parse", "--verify", "HEAD^{commit}")
+        except (CrewError, OSError, subprocess.SubprocessError):
+            parser.error("--repo must point to a Git worktree with at least one commit")
+        codex = local_url = None
+        if args.provider == "codex":
+            codex = shutil.which("codex")
+            if not codex:
+                parser.error("Codex CLI was not found on PATH")
+        else:
+            try:
+                local = urlsplit(args.local_url)
+                suitable = (
+                    local.scheme == "http" and local.hostname in {"127.0.0.1", "localhost", "::1"}
+                    and local.username is None and not local.query and not local.fragment
+                    and local.path in {"", "/"} and local.port is not None
+                )
+            except ValueError:
+                suitable = False
+            if not suitable or not args.model:
+                parser.error("the local provider requires --model and an HTTP loopback --local-url with a port")
+            local_url = args.local_url
+        worktrees = (args.worktrees or args.data.parent / "worktrees").resolve()
+        live_runner = partial(
+            run_managed, repo=repo, worktrees=worktrees, command=command, timeout=args.timeout,
+            model=args.model, codex=codex, local_url=local_url,
         )
-        if check.returncode:
-            parser.error("--repo must point to a Git worktree")
-        repo = Path(check.stdout.strip())
-
-        def live_runner(task, on_stage):
-            return run_codex(task, repo, codex, args.model, on_stage)
 
     args.data.parent.mkdir(parents=True, exist_ok=True)
     with ThreadingHTTPServer((args.host, args.port), make_handler(Dashboard(RunStore(args.data), live_runner))) as server:
