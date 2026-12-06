@@ -79,6 +79,12 @@ class CrewTests(unittest.TestCase):
         self.assertIn("Codex exited with code 7.", self.stderr.getvalue())
         self.assertIn("example failure", self.stderr.getvalue())
 
+    def test_timeout_stops_the_pipeline(self):
+        self.run_codex.side_effect = subprocess.TimeoutExpired(["codex"], 300)
+        self.assertEqual(self.run_crew(), 2)
+        self.assertEqual(self.run_codex.call_count, 1)
+        self.assertIn("Stage timed out after 300 seconds.", self.stderr.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

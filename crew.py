@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ class CrewError(Exception):
     """A stage could not produce a usable report."""
 
 
-def run_role(codex, role, repo, model, task, reports, scratch):
+def run_role(codex, role, repo, model, task, reports, scratch, timeout=300):
     schema = scratch / "report-schema.json"
     output = scratch / f"{role.name.lower()}.json"
     command = [
@@ -96,7 +97,8 @@ Provide your stage status and a substantive summary using the output schema.
 {payload}
 """
     result = subprocess.run(
-        [*command, "-"], input=prompt, text=True, capture_output=True, check=False
+        [*command, "-"], input=prompt, text=True, capture_output=True,
+        check=False, timeout=timeout,
     )
     if result.returncode:
         detail = result.stderr.strip().splitlines()
@@ -122,15 +124,61 @@ Provide your stage status and a substantive summary using the output schema.
     return {"role": role.name, **report}
 
 
+def run_pipeline(task, execute, on_stage):
+    reports = []
+    for role in ROLES:
+        started = perf_counter()
+        on_stage(role.name, "running", "", 0)
+        try:
+            report = execute(role, task, reports)
+        except subprocess.TimeoutExpired as error:
+            report = {"role": role.name, "status": "error",
+                      "summary": f"Stage timed out after {error.timeout} seconds."}
+        except (CrewError, OSError) as error:
+            report = {"role": role.name, "status": "error", "summary": str(error)}
+
+        elapsed = round((perf_counter() - started) * 1000)
+        on_stage(role.name, report["status"], report["summary"], elapsed)
+        reports.append(report)
+        if report["status"] != "pass":
+            return report["status"]
+    return "pass"
+
+
+def run_codex(task, repo, codex, model, on_stage, timeout=300):
+    with TemporaryDirectory(prefix="development-crew-") as directory:
+        scratch = Path(directory)
+        (scratch / "report-schema.json").write_text(
+            json.dumps(REPORT_SCHEMA), encoding="utf-8"
+        )
+
+        def execute(role, task, reports):
+            return run_role(codex, role, repo, model, task, reports, scratch, timeout)
+
+        return run_pipeline(task, execute, on_stage)
+
+
+def print_stage(role, status, summary, elapsed):
+    if status == "running":
+        print(f"Running {role}...", file=sys.stderr, flush=True)
+    elif status == "error":
+        print(f"{role}: {summary}", file=sys.stderr)
+    else:
+        print(f"\n{role} [{status}]\n{summary}", flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", help="Feature or fix, including acceptance criteria")
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="Target Git worktree")
     parser.add_argument("--model", help="Override the model for all four agents")
+    parser.add_argument("--timeout", type=int, default=300, help="Seconds allowed per stage")
     args = parser.parse_args(argv)
 
     if not args.task.strip():
         parser.error("the task must contain a description")
+    if args.timeout < 1:
+        parser.error("stage timeout must be positive")
     repo = args.repo.resolve()
     if not repo.is_dir():
         parser.error(f"repository directory does not exist: {repo}")
@@ -138,25 +186,8 @@ def main(argv=None):
     if codex is None:
         parser.error("Codex CLI was not found on PATH")
 
-    reports = []
-    with TemporaryDirectory(prefix="development-crew-") as directory:
-        scratch = Path(directory)
-        (scratch / "report-schema.json").write_text(
-            json.dumps(REPORT_SCHEMA), encoding="utf-8"
-        )
-        for role in ROLES:
-            print(f"Running {role.name}...", file=sys.stderr, flush=True)
-            try:
-                report = run_role(codex, role, repo, args.model, args.task, reports, scratch)
-            except (CrewError, OSError) as error:
-                print(f"{role.name}: {error}", file=sys.stderr)
-                return 2
-            reports.append(report)
-            print(f"\n{role.name} [{report['status']}]\n{report['summary']}", flush=True)
-            if report["status"] != "pass":
-                return 1
-
-    return 0
+    status = run_codex(args.task, repo, codex, args.model, print_stage, args.timeout)
+    return {"pass": 0, "fail": 1, "blocked": 1, "error": 2}[status]
 
 
 if __name__ == "__main__":
