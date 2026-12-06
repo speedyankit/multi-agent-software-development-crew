@@ -30,3 +30,7 @@ python3 -m unittest discover -v
 ```
 
 To incorporate the generated code into another worktree based on the same commit, run `git apply --check /path/to/crew-run.patch` first, then `git apply /path/to/crew-run.patch` after reviewing the patch. When finished with a saved worktree, use `git worktree remove /path/to/saved-worktree` after saving any changes you want to keep.
+
+## Verified run
+
+In a live run with Qwen2.5-Coder-3B-Instruct and llama.cpp, the starter failed its acceptance suite. The crew changed one comparison in `expenses.py`, and the verifier then passed all three tests. The reviewer completed the run. The dashboard exported the patch, which applied to a clean copy where the independent checks passed again.
