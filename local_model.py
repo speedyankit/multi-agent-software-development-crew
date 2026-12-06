@@ -116,7 +116,7 @@ def request_report(url, model, prompt, schema, timeout):
         raise CrewError("The local model returned an invalid report.") from error
 
 
-def validated_edits(repo, edits, qa):
+def validated_edits(repo, edits):
     if not isinstance(edits, list) or len(edits) > 12:
         raise CrewError("The local model returned too many edits or an invalid edit list.")
     pending = {}
@@ -124,8 +124,6 @@ def validated_edits(repo, edits, qa):
         if not isinstance(edit, dict) or not isinstance(edit.get("content"), str):
             raise CrewError("The local model returned an invalid file edit.")
         path = safe_path(repo, edit.get("path"))
-        if qa and "tests" not in path.relative_to(repo).parts[:-1] and not path.name.startswith("test_"):
-            raise CrewError("QA may edit test files only.")
         content = edit["content"]
         if path in pending or len(content) > MAX_FILE or "\x00" in content:
             raise CrewError("The local model returned a duplicate or invalid file edit.")
@@ -149,7 +147,7 @@ def validated_edits(repo, edits, qa):
 
 
 def run_local_role(url, model, role, repo, task, reports, timeout):
-    edit = role.name in {"Developer", "QA"}
+    edit = role.name == "Developer"
     instructions = {
         "Planner": (
             "Write a short plan in imperative form. Identify the intended change and tests. "
@@ -162,11 +160,9 @@ def run_local_role(url, model, role, repo, task, reports, timeout):
             "set match to null and content to the complete file. Keep changes small."
         ),
         "QA": (
-            "Inspect the implementation and tests. Return edits only for missing or incomplete "
-            "test files. Set match to null and include the full file in content. "
-            "If tests already cover the task, return an empty "
-            "edits array. A separate verifier will execute the tests. Report pass if the "
-            "test coverage is ready to run. Never claim to have executed a command."
+            "Inspect the test coverage without editing files. Identify what relevant behavior "
+            "the tests cover and any gaps. The separate verifier will execute the tests, "
+            "so do not claim to have run them. Report pass if the checks are ready to run."
         ),
         "Reviewer": (
             "Review the actual files, the task, and the Verifier's output. Report pass if the "
@@ -177,9 +173,10 @@ def run_local_role(url, model, role, repo, task, reports, timeout):
         {**report, "summary": report["summary"][-3500:]} for report in reports
     ]
     prompt = (
-        f"Role: {role.name}\n{instructions}\n\nTask:\n{task}\n\n"
-        f"Earlier reports: {json.dumps(handoffs, ensure_ascii=False)}\n"
-        f"Project files: {json.dumps(repository_context(repo), ensure_ascii=False)}"
+        f"Task:\n{task}\n\nProject files: "
+        f"{json.dumps(repository_context(repo), ensure_ascii=False)}\n\n"
+        f"Earlier reports: {json.dumps(handoffs, ensure_ascii=False)}\n\n"
+        f"Role: {role.name}\n{instructions}"
     )
     schema = EDIT_SCHEMA if edit else LOCAL_REPORT_SCHEMA
     report = request_report(url, model, prompt, schema, timeout)
@@ -190,7 +187,7 @@ def run_local_role(url, model, role, repo, task, reports, timeout):
         raise CrewError("The local model returned a malformed stage status or summary.")
     if edit and report["status"] == "pass":
         try:
-            for path, content in validated_edits(repo, report.get("edits"), role.name == "QA").items():
+            for path, content in validated_edits(repo, report.get("edits")).items():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")
         except (OSError, UnicodeError) as error:

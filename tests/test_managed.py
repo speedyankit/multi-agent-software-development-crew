@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from crew import CrewError
-from local_model import request_report, validated_edits
+from crew import CrewError, ROLES
+from local_model import request_report, run_local_role, validated_edits
 from managed import git, run_managed
 
 
@@ -68,17 +68,15 @@ class LocalModelTests(unittest.TestCase):
             repo = Path(directory)
             for name in ("../outside.py", ".git/config", "/tmp/absolute.py", "bad\\path.py"):
                 with self.subTest(name=name), self.assertRaises(CrewError):
-                    validated_edits(repo, [{"path": name, "content": "x"}], qa=False)
-            with self.assertRaises(CrewError):
-                validated_edits(repo, [{"path": "production.py", "content": "x"}], qa=True)
+                    validated_edits(repo, [{"path": name, "content": "x"}])
             self.assertEqual(
-                validated_edits(repo, [{"path": "tests/test_app.py", "content": "x"}], qa=True),
+                validated_edits(repo, [{"path": "tests/test_app.py", "content": "x"}]),
                 {repo / "tests" / "test_app.py": "x"},
             )
             if hasattr(os, "symlink") and os.name != "nt":
                 (repo / "link").symlink_to(repo, target_is_directory=True)
                 with self.assertRaises(CrewError):
-                    validated_edits(repo, [{"path": "link/config", "content": "x"}], qa=False)
+                    validated_edits(repo, [{"path": "link/config", "content": "x"}])
 
     def test_chat_completions_payload_and_result(self):
         expected = {"status": "pass", "summary": "Ready"}
@@ -102,19 +100,34 @@ class LocalModelTests(unittest.TestCase):
             path = repo / "app.py"
             path.write_text("if amount < 0:\n    reject()\n", encoding="utf-8")
             edit = {"path": "app.py", "match": "amount < 0", "content": "amount <= 0"}
-            self.assertEqual(validated_edits(repo, [edit], qa=False),
+            self.assertEqual(validated_edits(repo, [edit]),
                              {path: "if amount <= 0:\n    reject()\n"})
             self.assertIn("amount < 0", path.read_text(encoding="utf-8"))
             for match in ("absent", "aa"):
                 path.write_text("aaa", encoding="utf-8")
                 with self.subTest(match=match), self.assertRaisesRegex(CrewError, "exactly once"):
-                    validated_edits(repo, [{**edit, "match": match}], qa=False)
+                    validated_edits(repo, [{**edit, "match": match}])
 
     def test_timeout_has_actionable_message(self):
         with patch("local_model.build_opener") as builder:
             builder.return_value.open.side_effect = TimeoutError("timed out")
             with self.assertRaisesRegex(CrewError, "did not finish within 10 seconds"):
                 request_report("http://127.0.0.1:8800", "model", "task", {}, 10)
+
+    def test_local_qa_uses_a_read_only_report_schema(self):
+        model_report = {
+            "status": "pass", "summary": "Ready",
+            "edits": [{"path": "app.py", "content": "unexpected edit"}],
+        }
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            with patch("local_model.repository_context", return_value={}), patch(
+                "local_model.request_report", return_value=model_report,
+            ) as request:
+                report = run_local_role("http://localhost:8800", "model", ROLES[2], repo, "task", [], 10)
+            self.assertEqual(report, {"role": "QA", "status": "pass", "summary": "Ready"})
+            self.assertNotIn("edits", request.call_args.args[3]["properties"])
+            self.assertFalse((repo / "app.py").exists())
 
 
 if __name__ == "__main__":

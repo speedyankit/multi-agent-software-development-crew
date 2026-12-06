@@ -60,7 +60,7 @@ python3 dashboard.py --repo ../your-project --provider local --model local-coder
   --verify "python3 -m unittest discover -v"
 ```
 
-The local provider uses structured text edits on small repositories. It reads up to 18,000 characters of project files and can edit up to 12 text files per stage. It supports targeted replacements that match exactly once as well as complete files. The verifier executes the configured command separately. See the [expense tracker walkthrough](docs/expense-tracker.md) for a live example with independent acceptance checks.
+The local provider uses structured text edits on small repositories. It reads up to 18,000 characters of project files and supports targeted replacements that match exactly once as well as complete files. Its Developer can edit up to 12 text files per run. QA reviews coverage without editing files. The verifier executes the configured command separately. See the [expense tracker walkthrough](docs/expense-tracker.md) for a live example with independent acceptance checks.
 
 ## Design and verification
 
