@@ -29,7 +29,9 @@ jobs:
             Tee-Object -Variable testOutput
           $testExit = $LASTEXITCODE
           if ($testExit -ne 0) {
-            $report = ($testOutput | Select-Object -Last 80) -join [Environment]::NewLine
+            $summary = $testOutput | Where-Object { $_ -match '^(FAILED |ERROR |=+ .* failed)' }
+            $firstFailure = $testOutput | Select-Object -First 25
+            $report = (@($summary) + @($firstFailure)) -join [Environment]::NewLine
             $report = $report.Replace('%', '%25').Replace([string][char]13, '%0D').Replace([string][char]10, '%0A')
             Write-Host "::error title=Pytest failure::$report"
           }

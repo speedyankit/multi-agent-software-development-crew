@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import stat
 from tempfile import NamedTemporaryFile
-from time import sleep
 
 from .workspace import (
     LOCK_NAME, MAX_ENTRIES, MAX_FILE_BYTES, WorkspaceFiles, _check_fresh, _parts, _regular_file,
@@ -20,6 +19,7 @@ _READ_ATTRIBUTES = 0x80
 _GENERIC_READ = 0x80000000
 _GENERIC_WRITE = 0x40000000
 _SHARE_READ = 1
+_SHARE_WRITE = 2
 _OPEN_EXISTING = 3
 _OPEN_ALWAYS = 4
 _BACKUP_SEMANTICS = 0x02000000
@@ -60,12 +60,14 @@ _close_handle.restype = wintypes.BOOL
 def _open_checked(
     path: Path, *, access: int = _READ_ATTRIBUTES, directory: bool = False, lock: bool = False,
 ) -> int:
-    # Attribute-only handles do not enforce sharing rules on Windows.
-    # Request directory read access to keep the directory from being replaced.
+    # Keep directories open without delete sharing so they cannot be swapped.
+    # Windows needs write sharing on the parent for an atomic child replacement.
+    share = 0 if lock else _SHARE_READ
     if directory:
         access |= _LIST_DIRECTORY
+        share |= _SHARE_WRITE
     handle = _open_file(
-        str(path), access, 0 if lock else _SHARE_READ, None, _OPEN_ALWAYS if lock else _OPEN_EXISTING,
+        str(path), access, share, None, _OPEN_ALWAYS if lock else _OPEN_EXISTING,
         _BACKUP_SEMANTICS | _OPEN_REPARSE_POINT, None,
     )
     if handle == _INVALID_HANDLE:
@@ -88,21 +90,6 @@ def _open_checked(
     except BaseException:
         _close_handle(handle)
         raise
-
-
-def _replace_file(temporary: Path, target: Path) -> None:
-    # Indexers and security scanners may momentarily hold a file without
-    # delete-sharing. Retry just those conflicts and keep the rename atomic.
-    for delay in (0.025, 0.05, 0.1, 0.2, 0.4):
-        try:
-            os.replace(temporary, target)
-        except PermissionError as error:
-            if error.winerror not in (32, 33):
-                raise
-            sleep(delay)
-        else:
-            return
-    os.replace(temporary, target)
 
 
 class WindowsWorkspace(WorkspaceFiles):
@@ -184,7 +171,7 @@ class WindowsWorkspace(WorkspaceFiles):
                 try:
                     stream.write(data)
                     stream.close()
-                    _replace_file(temporary, target)
+                    os.replace(temporary, target)
                 finally:
                     temporary.unlink(missing_ok=True)
 
