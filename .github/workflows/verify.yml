@@ -17,11 +17,22 @@ jobs:
       run:
         working-directory: dev_crew
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --locked --python 3.12 --extra dev
       - if: runner.os == 'Linux'
         run: docker build -f Dockerfile.qa -t dev-crew-pytest:3.12 .
-      - run: uv run --locked --extra dev pytest -q
+      - name: Run pytest
+        shell: pwsh
+        run: |
+          uv run --locked --extra dev pytest -q --tb=short --disable-warnings --color=no |
+            Tee-Object -Variable testOutput
+          $testExit = $LASTEXITCODE
+          if ($testExit -ne 0) {
+            $report = ($testOutput | Select-Object -Last 80) -join [Environment]::NewLine
+            $report = $report.Replace('%', '%25').Replace([string][char]13, '%0D').Replace([string][char]10, '%0A')
+            Write-Host "::error title=Pytest failure::$report"
+          }
+          exit $testExit
         env:
           DEV_CREW_DOCKER_TEST: ${{ runner.os == 'Linux' && '1' || '0' }}
