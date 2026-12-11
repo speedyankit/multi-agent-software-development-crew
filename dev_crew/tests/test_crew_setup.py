@@ -1,6 +1,10 @@
 """Verify configuration and workflow without live model calls."""
 
+import csv
 import os
+import subprocess
+import sys
+from time import monotonic
 
 import pytest
 
@@ -54,8 +58,16 @@ def test_yaml_and_wiring(workspace, offline_model):
     assert [task.name for task in revision.tasks] == list(crew.TASK_ROLES)[1:]
 
 
-@pytest.mark.parametrize("path", ["../private.txt", "/private.txt", "src/../../private.txt",
-                                  "src//main.py", "src/./main.py", r"src\..\private.txt"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../private.txt", "/private.txt", "src/../../private.txt",
+        "src//main.py", "src/./main.py", r"src\..\private.txt",
+        "C:/private.txt", r"\\server\share\file.py", "src/main.py:secret",
+        "src/main.py ", "src/main.py.", "src/CON.py", "src/COM¹.txt",
+        "src/LPT1", ".dev-crew.lock",
+    ],
+)
 def test_traversal_rejected(workspace, path):
     for operation in (workspace.read, workspace.entries):
         with pytest.raises(ValueError):
@@ -64,15 +76,8 @@ def test_traversal_rejected(workspace, path):
         workspace.write(path, "overwritten")
 
 
-def test_symlinks_hardlinks_and_nonregular_files(workspace, tmp_path):
-    outside = tmp_path / "private.txt"
-    outside.write_text("private")
-    (workspace.path / "linked-dir").symlink_to(tmp_path, target_is_directory=True)
-    (workspace.path / "linked-file").symlink_to(outside)
-    os.link(outside, workspace.path / "hard-link")
-    os.mkfifo(workspace.path / "fifo")
-
-    for path in ("linked-dir/private.txt", "linked-file", "hard-link", "fifo"):
+def assert_links_blocked(workspace, outside, paths):
+    for path in paths:
         with pytest.raises((OSError, ValueError)):
             workspace.read(path)
         with pytest.raises((OSError, ValueError)):
@@ -81,14 +86,96 @@ def test_symlinks_hardlinks_and_nonregular_files(workspace, tmp_path):
     assert outside.read_text() == "private"
 
 
+def test_hardlinks_are_blocked(workspace, tmp_path):
+    outside = tmp_path / "private.txt"
+    outside.write_text("private")
+    os.link(outside, workspace.path / "hard-link")
+    assert_links_blocked(workspace, outside, ["hard-link"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink and FIFO checks")
+def test_symlinks_and_nonregular_files_are_blocked(workspace, tmp_path):
+    outside = tmp_path / "private.txt"
+    outside.write_text("private")
+    (workspace.path / "linked-dir").symlink_to(tmp_path, target_is_directory=True)
+    (workspace.path / "linked-file").symlink_to(outside)
+    os.mkfifo(workspace.path / "fifo")
+    assert_links_blocked(workspace, outside, ["linked-dir/private.txt", "linked-file", "fifo"])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows NTFS junction check")
+def test_junction_is_blocked(workspace, tmp_path):
+    outside = tmp_path / "private.txt"
+    outside.write_text("private")
+    link = workspace.path / "linked-dir"
+    subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(tmp_path)], check=True)
+    try:
+        assert_links_blocked(workspace, outside, ["linked-dir/private.txt"])
+        with pytest.raises((OSError, ValueError)):
+            workspace.entries("linked-dir")
+        with pytest.raises((OSError, ValueError)), tools.Workspace(link):
+            pytest.fail("Workspace unexpectedly followed a junction")
+    finally:
+        link.rmdir()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory handle sharing check")
+def test_windows_holds_parent_directory_in_place(workspace):
+    workspace.write("src/nested/example.py", "value = 1")
+    parent = workspace.path / "src" / "nested"
+    with workspace._directory(("src", "nested")):
+        with pytest.raises(PermissionError):
+            parent.rename(parent.with_name("moved"))
+    assert workspace.read("src/nested/example.py") == "value = 1"
+
+
+def test_portable_names_write_and_replace(workspace):
+    name = "src/my package/expenses.py"
+    workspace.write(name, "old")
+    workspace.write(name, "new")
+    assert workspace.read(name) == "new"
+    assert list(workspace.files()) == [name]
+
+
+def test_subprocess_output_and_mount_argument(tmp_path):
+    with subprocess.Popen(
+        [sys.executable, "-c", "print('hello')"], stdout=subprocess.PIPE,
+    ) as process:
+        assert tools._bounded_output(process, monotonic() + 10).strip() == b"hello"
+    snapshot = tmp_path / "path with spaces, and comma"
+    command = tools._docker_command("test-container", snapshot)
+    parts, = csv.reader([command[command.index("--mount") + 1]])
+    assert parts == ["type=bind", f"source={snapshot}", "target=/workspace", "readonly"]
+
+
+def test_subprocess_output_limit(monkeypatch):
+    monkeypatch.setattr(tools, "QA_OUTPUT_LIMIT", 8)
+    with subprocess.Popen(
+        [sys.executable, "-c", "print('too much output')"], stdout=subprocess.PIPE,
+    ) as process:
+        with pytest.raises(RuntimeError, match="output limit"):
+            tools._bounded_output(process, monotonic() + 10)
+
+
+def test_subprocess_output_timeout():
+    with subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.PIPE,
+    ) as process:
+        try:
+            with pytest.raises(TimeoutError):
+                tools._bounded_output(process, monotonic() + 0.1)
+        finally:
+            process.kill()
+
+
 def test_workspace_lock_and_existing_artifacts(workspace):
     with pytest.raises(BlockingIOError), tools.Workspace(workspace.path):
         pytest.fail("The second workspace lock unexpectedly succeeded")
     workspace.assert_fresh()
-    workspace.write("SPEC.md", "Keep this spec.")
+    workspace.write("spec.md", "Keep this spec.")
     with pytest.raises(ValueError, match="already has run artifacts"):
         workspace.assert_fresh()
-    assert workspace.read("SPEC.md") == "Keep this spec."
+    assert workspace.read("spec.md") == "Keep this spec."
 
 
 @pytest.mark.parametrize(
