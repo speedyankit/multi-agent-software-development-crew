@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dev-crew"
+version = "0.1.0"
+description = "A CrewAI development workflow with role-scoped workspace tools."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "crewai>=1.15.52,<1.16",
+    "crewai-tools>=1.15.52,<1.16",
+    "python-dotenv>=1.1,<2",
+    "PyYAML>=6.0.2,<7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==8.4.2"]
+
+[project.scripts]
+dev-crew = "dev_crew.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+dev_crew = ["config/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

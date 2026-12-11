@@ -1,0 +1,35 @@
+plan_task:
+  agent: architect
+  description: |
+    Feature request:
+    {feature}
+
+    Inspect the workspace as needed. Use the write tool to create SPEC.md.
+    Include behavior, a file plan rooted at src/, acceptance criteria, and edge cases.
+    Target Python 3.12 and the standard library for application code.
+  expected_output: A concise summary of the technical specification written to SPEC.md.
+implement_task:
+  agent: developer
+  description: |
+    Read SPEC.md and implement it using the write tool. Put all application files under src/.
+    Resolve the actionable findings from the previous review, if provided:
+    {feedback}
+  expected_output: A summary of source files written and the requirements they implement.
+test_task:
+  agent: qa
+  description: |
+    Read SPEC.md and inspect src/. Write independent pytest tests using the write tool under tests/.
+    Use test_*.py filenames and exercise requirements and edge cases. Generated source is on
+    PYTHONPATH. The mounted project is read-only during pytest, so use pytest's tmp_path for data.
+    Run the pytest tool after the final test edit and report the result, including failures.
+  expected_output: A summary of the acceptance criteria covered and the actual pytest outcome.
+review_task:
+  agent: reviewer
+  description: |
+    Read SPEC.md, src/, tests/, and TEST_RESULTS.md. Assess requirements, bugs, edge cases,
+    test coverage, and the current pytest results. Use the write tool to save REVIEW.md.
+    Its first non-empty line must be exactly "Status: APPROVED" or "Status: CHANGES_REQUESTED".
+    Follow that line with Markdown sections describing Findings and Evidence. Include actionable
+    fixes for every blocking finding. Request changes unless the recorded tests passed and
+    the implementation meets the specification.
+  expected_output: The decision and a brief summary of the evidence saved to REVIEW.md.
