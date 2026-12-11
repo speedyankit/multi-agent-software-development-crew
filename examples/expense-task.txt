@@ -1,6 +1,0 @@
-Build expenses.py, a small standard-library Python expense tracker. Create README.md and test_expenses.py.
-Commands: python3 expenses.py add 120.50 Lunch, python3 expenses.py list, python3 expenses.py total.
-Save records in expenses.json in the current working directory, and preserve records between invocations.
-Display descriptions and amounts to two decimal places in list. Print the total to two decimal places.
-Reject non-numeric, non-finite, zero, and negative amounts with a nonzero exit status and no changes to saved data.
-Include focused tests that run with python3 -m unittest discover -v. Use no third-party libraries.
