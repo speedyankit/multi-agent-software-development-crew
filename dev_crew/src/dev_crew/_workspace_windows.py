@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import stat
 from tempfile import NamedTemporaryFile
+from time import sleep
 
 from .workspace import (
     LOCK_NAME, MAX_ENTRIES, MAX_FILE_BYTES, WorkspaceFiles, _check_fresh, _parts, _regular_file,
@@ -87,6 +88,21 @@ def _open_checked(
     except BaseException:
         _close_handle(handle)
         raise
+
+
+def _replace_file(temporary: Path, target: Path) -> None:
+    # Indexers and security scanners may momentarily hold a file without
+    # delete-sharing. Retry just those conflicts and keep the rename atomic.
+    for delay in (0.025, 0.05, 0.1, 0.2, 0.4):
+        try:
+            os.replace(temporary, target)
+        except PermissionError as error:
+            if error.winerror not in (32, 33):
+                raise
+            sleep(delay)
+        else:
+            return
+    os.replace(temporary, target)
 
 
 class WindowsWorkspace(WorkspaceFiles):
@@ -168,7 +184,7 @@ class WindowsWorkspace(WorkspaceFiles):
                 try:
                     stream.write(data)
                     stream.close()
-                    os.replace(temporary, target)
+                    _replace_file(temporary, target)
                 finally:
                     temporary.unlink(missing_ok=True)
 

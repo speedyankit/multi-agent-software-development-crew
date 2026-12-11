@@ -134,7 +134,10 @@ def test_portable_names_write_and_replace(workspace):
     workspace.write(name, "old")
     workspace.write(name, "new")
     assert workspace.read(name) == "new"
-    assert list(workspace.files()) == [name]
+    workspace.write("TEST_RESULTS.md", "first")
+    workspace.write("TEST_RESULTS.md", "updated")
+    assert workspace.read("TEST_RESULTS.md") == "updated"
+    assert set(workspace.files()) == {"TEST_RESULTS.md", name}
 
 
 def test_subprocess_output_and_mount_argument(tmp_path):
